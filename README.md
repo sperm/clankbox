@@ -6,11 +6,13 @@ ClankBox is experimental. Start with a disposable project and a test account.
 
 ## Quickstart
 
-On **Arch Linux x86_64**, run this in Bash as your normal user. It installs
-ClankBox from the latest GitHub release and updates PATH in your current shell.
+On **Arch Linux x86_64**, run this in Fish, Zsh, or Bash as your normal user.
+It installs ClankBox from the latest GitHub release and updates PATH in the
+same terminal after installation succeeds.
 
-```bash
-(set -o pipefail; curl -fsSL https://github.com/sperm/clankbox/releases/latest/download/install.sh | bash) && export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:$PATH"
+```sh
+bash -o pipefail -c 'curl -fsSL https://github.com/sperm/clankbox/releases/latest/download/install.sh | bash' && \
+  export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:$PATH"
 ```
 
 The installer recommends updating Arch and asks before installing. If GitHub
@@ -19,7 +21,7 @@ returns a 404, use the source build under [Installation options](#installation-o
 Check rootless Podman, then start Codex in a disposable project. On the first
 launch, review the project's permissions and choose **Save permissions**.
 
-```bash
+```sh
 clankbox doctor
 mkdir -p ~/Projects/clankbox-demo && cd ~/Projects/clankbox-demo
 clankbox codex
@@ -34,9 +36,8 @@ subordinate UID and GID ranges for rootless Podman. Rerun the installer to upgra
 
 - **System-wide install** — pipe the same release URL to `sudo bash` to install
   in `/usr/local/bin`. Run ClankBox as your normal user afterwards.
-- **Shell setup** — per-user installs configure PATH for future Bash, Zsh and
-  Fish sessions. In Fish, pipe the release URL to `bash`, then run
-  `fish_add_path --path ~/.local/bin /usr/local/bin /usr/bin` in the current shell.
+- **Shell setup** — per-user installs also configure PATH for future Fish,
+  Zsh, and Bash sessions.
 
 To **build from source**, run these commands from a checkout with Go 1.24+ and
 Make installed.
