@@ -1,0 +1,9 @@
+/clankbox
+/dist/
+/AGENTS.md
+/tests/
+/*_test.go
+/SECURITY_REPORT.md
+/.agents/
+/.codex/
+/.aws/
