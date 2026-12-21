@@ -18,6 +18,7 @@ var cwd, _ = os.Getwd()
 var agents = []string{"claude", "codex", "dsh"}
 var creds = []string{".claude/.credentials.json", ".codex/auth.json", ".dsh/.credentials.yaml"}
 var inheritable = []string{".codex/AGENTS.md", ".claude/CLAUDE.md", ".agents/skills", ".claude/skills", ".codex/skills"}
+var skillDirs = inheritable[2:]
 var packages = []string{"@anthropic-ai/claude-code@2.1.347", "@openai/codex@0.179.0", "@deepseek-ai/dsh@0.3.0-rc.4"}
 
 type Rule struct{ Path, Mode string }
@@ -26,6 +27,8 @@ type Config struct {
 	Rules               []Rule
 	Sites, Imports      []string
 	Inherit             []string
+	InheritHostSkills   bool
+	AllowAgentWebTools  bool
 }
 
 func check(e error) {
@@ -40,6 +43,23 @@ func require(ok bool, s string) {
 }
 func instructionFile(rel string) bool {
 	return rel == ".codex/AGENTS.md" || rel == ".claude/CLAUDE.md"
+}
+func detectedInheritance(rel string) bool {
+	path := p.Join(home, rel)
+	info, err := os.Stat(path)
+	real, realErr := p.EvalSymlinks(path)
+	return err == nil && realErr == nil && real == path && (instructionFile(rel) && info.Mode().IsRegular() || !instructionFile(rel) && info.IsDir())
+}
+func (c Config) inheritPaths() []string {
+	paths := slices.Clone(c.Inherit)
+	if c.InheritHostSkills {
+		for _, rel := range skillDirs {
+			if detectedInheritance(rel) {
+				paths = append(paths, rel)
+			}
+		}
+	}
+	return paths
 }
 func exists(f string) bool    { _, e := os.Stat(f); return e == nil }
 func id(root string) string   { return fmt.Sprintf("cb-%x", sha256.Sum256([]byte(root)))[:27] }
@@ -60,6 +80,7 @@ func discover(path string) Config {
 }
 func parseConfig(b []byte) Config {
 	var c Config
+	var skillsConfigured bool
 	for _, l := range strings.Split(string(b), "\n") {
 		if l == "" {
 			continue
@@ -81,6 +102,11 @@ func parseConfig(b []byte) Config {
 			check(json.Unmarshal([]byte(v), &c.Imports))
 		case "inherit_readonly":
 			check(json.Unmarshal([]byte(v), &c.Inherit))
+		case "inherit_host_skills":
+			check(json.Unmarshal([]byte(v), &c.InheritHostSkills))
+			skillsConfigured = true
+		case "allow_agent_web_tools":
+			check(json.Unmarshal([]byte(v), &c.AllowAgentWebTools))
 		case "rule":
 			var r [2]string
 			check(json.Unmarshal([]byte(v), &r))
@@ -90,6 +116,13 @@ func parseConfig(b []byte) Config {
 		}
 	}
 	c.Imports = slices.DeleteFunc(c.Imports, func(s string) bool { return s == "dsh" })
+	if !skillsConfigured {
+		c.InheritHostSkills = true
+		for _, rel := range skillDirs {
+			c.InheritHostSkills = c.InheritHostSkills && slices.Contains(c.Inherit, rel)
+		}
+	}
+	c.Inherit = slices.DeleteFunc(c.Inherit, func(rel string) bool { return slices.Contains(skillDirs, rel) })
 	return c
 }
 func encode(v any) string { b, e := json.Marshal(v); check(e); return string(b) }
@@ -98,6 +131,8 @@ func (c Config) String() string {
 	if len(c.Inherit) != 0 {
 		s += "inherit_readonly = " + encode(c.Inherit) + "\n"
 	}
+	s += "inherit_host_skills = " + encode(c.InheritHostSkills) + "\n"
+	s += "allow_agent_web_tools = " + encode(c.AllowAgentWebTools) + "\n"
 	for i, r := range c.Rules {
 		s += "rule" + strconv.Itoa(i) + " = " + encode([]string{r.Path, r.Mode}) + "\n"
 	}
@@ -195,8 +230,9 @@ func (c Config) mounts() []string {
 	}
 	// Only these individual sources may be mounted over the private home.
 	// Reject aliases through project/extra mounts, even if currently read-only.
-	for j, rel := range c.Inherit {
-		require(slices.Contains(inheritable, rel) && !slices.Contains(c.Inherit[:j], rel), "invalid inheritance selection")
+	inherited := c.inheritPaths()
+	for j, rel := range inherited {
+		require(slices.Contains(inheritable, rel) && !slices.Contains(inherited[:j], rel), "invalid inheritance selection")
 		src := p.Join(home, rel)
 		safe(src)
 		info, err := os.Stat(src)

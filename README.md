@@ -1,40 +1,50 @@
 # ClankBox
 
-**Keep your clankers contained.** Experimental Linux CLI. Use disposable
-projects and test accounts while evaluating it.
+**Keep your clankers contained.** ClankBox runs Claude, Codex and DSH in
+per-project rootless Podman containers. Each agent gets its own guest home.
+ClankBox is experimental. Start with a disposable project and a test account.
 
-## Install on Arch Linux (x86_64)
+## Quickstart
 
-Use the trusted download URL for the generated `install.sh` release asset.
-The default install is for your account in `~/.local/bin`.
+On **Arch Linux x86_64**, run this in Bash as your normal user. It installs
+ClankBox from the latest GitHub release and updates PATH in your current shell.
 
-```sh
-curl -fsSL "$INSTALL_URL" | bash
+```bash
+(set -o pipefail; curl -fsSL https://github.com/sperm/clankbox/releases/latest/download/install.sh | bash) && export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:$PATH"
 ```
 
-For all users, install in `/usr/local/bin` instead.
+The installer recommends updating Arch and asks before installing. If GitHub
+returns a 404, use the source build under [Installation options](#installation-options).
 
-```sh
-curl -fsSL "$INSTALL_URL" | sudo bash
+Check rootless Podman, then start Codex in a disposable project. On the first
+launch, review the project's permissions and choose **Save permissions**.
+
+```bash
+clankbox doctor
+mkdir -p ~/Projects/clankbox-demo && cd ~/Projects/clankbox-demo
+clankbox codex
 ```
 
-From a checkout, build the same installer locally with Go 1.24+ and Make.
+## Installation options
 
-```sh
+The default install goes into `~/.local/bin`. The installer verifies the CLI's
+SHA-256 digest and asks pacman to install any missing packages among `podman`,
+`shadow` and `passt`. It uses sudo or doas when needed. Each user needs
+subordinate UID and GID ranges for rootless Podman. Rerun the installer to upgrade.
+
+- **System-wide install** — pipe the same release URL to `sudo bash` to install
+  in `/usr/local/bin`. Run ClankBox as your normal user afterwards.
+- **Shell setup** — per-user installs configure PATH for future Bash, Zsh and
+  Fish sessions. In Fish, pipe the release URL to `bash`, then run
+  `fish_add_path --path ~/.local/bin /usr/local/bin /usr/bin` in the current shell.
+
+To **build from source**, run these commands from a checkout with Go 1.24+ and
+Make installed.
+
+```bash
 make dist
-curl -fsSL "file://$PWD/dist/install.sh" | bash
+bash dist/install.sh
 ```
-
-The installer includes the CLI and checks its SHA-256 digest before replacing
-an existing installation. Only use a trusted source, since the digest is part
-of the script. It checks for `podman`, `shadow` and `passt`.
-If any are missing it asks pacman to install just those packages, using
-sudo or doas when needed. Review the transaction in your terminal.
-Re-run the installer to upgrade. Existing project data stays in place.
-
-Run ClankBox as your normal user, including after a system install.
-Each user needs subordinate UID and GID ranges for rootless Podman.
-If your shell cannot find a per-user install, add `~/.local/bin` to PATH.
 
 ## Tab completion
 
@@ -53,11 +63,11 @@ source <(clankbox completion bash)          # Bash
 source <(clankbox completion zsh)           # Zsh after compinit
 ```
 
-## First project
+## Using a project
+
+From the project directory, launch the agent you want to use.
 
 ```sh
-clankbox doctor
-cd ~/Projects/my-app
 clankbox claude
 clankbox codex resume
 clankbox dsh
@@ -101,8 +111,8 @@ again or select the appropriate login import in the configuration menu.
 
 Use `clankbox dsh` for the browser UI or `clankbox dsh --headless TASK`
 for a one-shot task. New DSH web profiles register `/work` as their default
-workspace when project access is enabled. The web relay binds to host loopback and retains DSH's
-native authentication. Configure the DSH API key in its own web UI. Importing
+workspace when project access is enabled. The web relay binds to host loopback and opens
+DSH's native authenticated login URL in your browser. Configure the DSH API key in its own web UI. Importing
 the host DSH store would copy the host browser signing secret, so that import
 is disabled. DSH can read its own API key and browser signing
 secret and can bypass its internal workspace policy. Podman enforces the
@@ -111,7 +121,7 @@ Avoid storing credentials in shared project files or inherited skills.
 
 ## Read-only instructions and skills
 
-Run `clankbox config` in a project and toggle the **Inherit instructions** and **Inherit skills** entries with
+Run `clankbox config` in a project and toggle the **Inherit host agents.md** and **Inherit host skills** entries with
 **←/→**. Press **Enter** to review and choose **Save permissions**. Both inheritance settings start off and apply to both CLI and SSH sessions for that project.
 
 * `~/.codex/AGENTS.md` shares your global Codex instructions.
@@ -121,8 +131,9 @@ Run `clankbox config` in a project and toggle the **Inherit instructions** and *
 * `~/.codex/skills` shares the entire Codex skills directory, including
   `.system`. Leave this off if Codex should manage its own skills in the sandbox.
 
-Use ←/→ to cycle through combinations of detected instruction files and skill
-directories, including all available sources or none.
+Use ←/→ to cycle through combinations of detected instruction files. The
+skills toggle shares all three available skill directories when enabled.
+Legacy selections containing only some skill directories are reset to No.
 
 Each selected file or directory appears at the same relative path under
 `/home/agent`. These mounts temporarily hide any guest files at those paths.
@@ -208,13 +219,23 @@ ClankBox does not change host labels or firewall rules.
 Full networking is the default. Offline and API modes use Podman network
 none. API mode relays HTTPS CONNECT over a Unix socket to a host-side
 gateway. It accepts public IPv4 destinations on port 443 with matching TLS
-SNI. Only the selected agent gets automatic hosts. Claude uses api.anthropic.com,
-Codex uses api.openai.com and chatgpt.com, DSH uses api.deepseek.com.
-Shell and run get only user-approved sites. The proxy logs denials to stderr.
-Use config to approve additional hosts, including login sites, and remove
+SNI. Only the selected agent gets automatic hosts, including for SSH.
+Claude and Codex get exact provider API, authentication and file-service
+hostnames. DSH gets api.deepseek.com. Shell and run get only user-approved
+sites. Blocked hostnames are reported once per session on exit (in the SSH
+supervisor log for SSH sessions).
+Use config to approve additional hosts and remove
 temporary grants afterwards. Clients ignoring the proxy may fail.
 Whole hosts are allowed. The gateway cannot inspect encrypted routes,
 prevent domain fronting or stop uploads to allowed providers.
+
+In API-only mode, **Allow agent web tools** defaults to No. Read-only managed
+Codex requirements and Claude settings disable hosted web tools and provider
+integrations, with a DSH execution guard for web search and fetch. Enabling
+web tools permits those tools while keeping the Codex and Claude connector
+restrictions in effect. Full internet mode uses the normal harness settings.
+The HTTPS gateway enforces direct network access independently. Processes
+with provider credentials can still make their own provider API requests.
 
 ## Security regression tests
 
@@ -249,11 +270,10 @@ With the local maintainer test suites present, `make test` runs unit tests,
 vet and the lightweight terminal wizard tests.
 `make test-installer` builds the full Bubble Tea binary and exercises both
 install scopes with simulated package management and Podman in a temporary
-directory. `make dist` packages that binary into `dist/install.sh`. Attach
-this file to a GitHub release. The template under packaging is incomplete
-without the binary. For a private release, collaborators with authenticated
-GitHub CLI access can run `gh release download -p install.sh -O - | bash`
-from the checkout.
+directory. `make dist` creates `dist/install.sh` and
+`dist/clankbox-linux-amd64.gz`. Publish both files together. Set
+`CLANKBOX_DIST_URL` when building to embed the release directory URL
+(the default is the latest GitHub release).
 
 Run `bash tests/podman.sh` after `make test` on Arch Linux.
 It provisions a disposable project and leaves it for diagnosis on failure.

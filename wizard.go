@@ -134,10 +134,7 @@ func inheritanceSetting(name string, paths, names []string, selected *[]string) 
 		if slices.Contains(*selected, rel) {
 			current |= 1 << i
 		}
-		path := p.Join(home, rel)
-		info, err := os.Stat(path)
-		real, realErr := p.EvalSymlinks(path)
-		if err == nil && realErr == nil && real == path && (instructionFile(rel) && info.Mode().IsRegular() || !instructionFile(rel) && info.IsDir()) {
+		if detectedInheritance(rel) {
 			available |= 1 << i
 		}
 	}
@@ -182,6 +179,20 @@ func inheritanceSetting(name string, paths, names []string, selected *[]string) 
 	}}
 }
 
+func yesNo(value bool) string {
+	if value {
+		return "Yes"
+	}
+	return "No"
+}
+
+func boolSetting(name string, current *bool) row {
+	return row{label: name, value: yesNo(*current), change: func(int) string {
+		*current = !*current
+		return yesNo(*current)
+	}}
+}
+
 func settings(c *Config) []row {
 	rows := []row{setting("Network", &c.Network, networks), setting("Project access", &c.Mode, modes)}
 	for i, agent := range agents {
@@ -192,8 +203,9 @@ func settings(c *Config) []row {
 		rows = append(rows, toggle("Import "+agent+" login", agent, p.Join(home, creds[i]), &c.Imports))
 	}
 	rows = append(rows,
-		inheritanceSetting("Inherit instructions", []string{".codex/AGENTS.md", ".claude/CLAUDE.md"}, []string{"Codex", "Claude"}, &c.Inherit),
-		inheritanceSetting("Inherit skills", []string{".agents/skills", ".claude/skills", ".codex/skills"}, []string{"Agents", "Claude", "Codex"}, &c.Inherit),
+		inheritanceSetting("Inherit host agents.md", inheritable[:2], []string{"Codex", "Claude"}, &c.Inherit),
+		boolSetting("Inherit host skills", &c.InheritHostSkills),
+		boolSetting("Allow agent web tools (API only)", &c.AllowAgentWebTools),
 	)
 	for i, rule := range c.Rules {
 		name := rule.Path
@@ -240,15 +252,21 @@ func review(c Config) string {
 		lines = append(lines, "Allow HTTPS  "+clean(s))
 	}
 	if c.Network == "api" {
-		lines = append(lines, "Agent API access  Claude → api.anthropic.com", "Codex → api.openai.com, chatgpt.com   DSH → api.deepseek.com")
+		lines = append(lines, "Allow agent web tools  "+yesNo(c.AllowAgentWebTools))
+		for _, agent := range agents {
+			for _, host := range providers[agent] {
+				lines = append(lines, agent+" HTTPS  "+host)
+			}
+		}
 	}
-	for _, s := range c.Inherit {
+	inherited := c.inheritPaths()
+	for _, s := range inherited {
 		lines = append(lines, "Inherit read only  ~/"+clean(s))
 	}
 	for _, s := range c.Imports {
 		lines = append(lines, "Copy login  "+clean(s))
 	}
-	if len(c.Imports)+len(c.Inherit) > 0 {
+	if len(c.Imports)+len(inherited) > 0 {
 		lines = append(lines, "Every sandbox process can read shared files and copied logins.")
 	}
 	if c.Network != "offline" {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -168,6 +169,8 @@ func dispatch(a []string) {
 	}
 	if !configured || cmd == "config" {
 		c = wizard(c, configured)
+		beginProgress("Validating project permissions")
+		defer finishProgress()
 		c.mounts()
 		check(os.MkdirAll(dir(c.Root), 0700))
 		write(file(c.Root), c.String())
@@ -179,6 +182,11 @@ func dispatch(a []string) {
 		registerSSH(c, true)
 		return
 	}
+	if startup == nil {
+		beginProgress("Checking rootless Podman")
+		defer finishProgress()
+	}
+	progress("Checking rootless Podman")
 	doctor()
 	if cmd == "ssh" {
 		c.mounts()
@@ -194,10 +202,12 @@ func dispatch(a []string) {
 		check(os.MkdirAll(sshDir(c), 0700))
 		write(sshDir(c)+"/agent", agent)
 		registerSSH(c, false)
+		finishProgress()
 		fmt.Println(alias(c))
 		return
 	}
 	if cmd == "reset" {
+		finishProgress()
 		erase(name, c, false)
 		return
 	}
@@ -236,8 +246,9 @@ func checkInstallation() {
 
 func doctor() {
 	require(os.Getuid() != 0, "run as a regular user")
-	result, err := proc("info", "--format", "{{.Host.Security.Rootless}}").Output()
+	result, err := podOutput("info", "--format", "{{.Host.Security.Rootless}}")
 	if err != nil {
+		showCommandError(err)
 		panic(fmt.Errorf("podman info failed (%w). Check your user session and subordinate UID/GID ranges in /etc/subuid and /etc/subgid", err))
 	}
 	require(strings.TrimSpace(string(result)) == "true", "requires rootless Podman")
@@ -248,8 +259,40 @@ func proc(args ...string) *exec.Cmd {
 	return q
 }
 func out(args ...string) string {
-	b, e := proc(args...).Output()
+	b, e := podOutput(args...)
+	if e != nil {
+		showCommandError(e)
+	}
 	check(e)
 	return strings.TrimSpace(string(b))
 }
-func pod(args ...string) { q := proc(args...); q.Stdout = os.Stdout; check(q.Run()) }
+func podOutput(args ...string) ([]byte, error) {
+	q := proc(args...)
+	if startup != nil {
+		q.Stderr = nil
+	}
+	return q.Output()
+}
+func showCommandError(err error) {
+	if startup != nil {
+		finishProgress()
+		if exit, ok := err.(*exec.ExitError); ok {
+			fmt.Fprint(os.Stderr, string(exit.Stderr))
+		}
+	}
+}
+func pod(args ...string) {
+	q := proc(args...)
+	q.Stdout = os.Stdout
+	if startup == nil {
+		check(q.Run())
+		return
+	}
+	var output bytes.Buffer
+	q.Stdout, q.Stderr = &output, &output
+	if err := q.Run(); err != nil {
+		finishProgress()
+		fmt.Fprint(os.Stderr, output.String())
+		check(err)
+	}
+}

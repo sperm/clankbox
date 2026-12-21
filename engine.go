@@ -24,17 +24,19 @@ CMD ["/usr/bin/sleep","infinity"]
 `
 
 func has(kind, n string) bool {
-	e := proc(kind, "exists", n).Run()
+	_, e := podOutput(kind, "exists", n)
 	if e == nil {
 		return true
 	}
 	if x, ok := e.(*exec.ExitError); ok && x.ExitCode() == 1 {
 		return false
 	}
+	showCommandError(e)
 	check(e)
 	return false
 }
 func build() {
+	progress("Building the sandbox image")
 	d, e := os.MkdirTemp("", "clankbox")
 	check(e)
 	defer os.RemoveAll(d)
@@ -54,6 +56,7 @@ func provision(n string, i int, offline, force bool) {
 		return
 	}
 	require(!offline, "provision online first with clankbox update "+agents[i])
+	progress("Installing " + agents[i] + " harness (" + packages[i] + ")")
 	volume(v)
 	pod("run", "--rm", "--http-proxy=false", "--security-opt=no-new-privileges", "-e", "PATH="+systemPath, "-v", v+":/install", image, "/usr/local/bin/npm", "install", "-g", "--prefix", "/install", packages[i])
 	write(stamp, packages[i])
@@ -144,6 +147,9 @@ func launch(c Config, cmd string, a []string) {
 	if cmd == "update" {
 		return
 	}
+	progress("Preparing the sandbox")
+	c.Inherit = c.inheritPaths()
+	c.InheritHostSkills = false
 	project := n
 	n = guestName(project, cmd)
 	if cmd == "ssh-server" {
@@ -161,7 +167,8 @@ func launch(c Config, cmd string, a []string) {
 		args = append(args, "-v", project+"-"+h+":/tools/"+h+":ro")
 	}
 	args = append(args, c.mounts()...)
-	if cmd == "dsh" && c.Mode != "hidden" {
+	dshPolicy := cmd == "dsh" && c.Network == "api" && !c.AllowAgentWebTools
+	if cmd == "dsh" && (c.Mode != "hidden" || dshPolicy) {
 		// DSH's first-use workspace normally uses the Documents directory.
 		// Let its own registry initialize /work without rewriting existing state.
 		setup := d + "/dsh-workspace"
@@ -176,6 +183,19 @@ export async function apply(ctx) {
     - id: clankbox-workspace
       name: /clankbox-workspace/workspace.mjs
 `)
+		if dshPolicy {
+			write(setup+"/policy.mjs", `export const name = 'clankbox-web-policy'
+export const inject = ['tools']
+export function apply(ctx) {
+  ctx.tools.guard(exec => ['web_search', 'web_fetch'].includes(exec.name)
+    ? 'Web tools are disabled by ClankBox' : undefined)
+}
+`)
+			write(setup+"/policy.yml", `- insert:
+    - id: clankbox-web-policy
+      name: /clankbox-workspace/policy.mjs
+`)
+		}
 		args = append(args, "-v", setup+":/clankbox-workspace:ro,nosuid,nodev")
 	}
 	if c.Network != "full" {
@@ -188,7 +208,12 @@ export async function apply(ctx) {
 	}
 	if c.Network == "api" {
 		check(os.MkdirAll(d+"/proxy", 0700))
-		defer serve(c, cmd)()
+		agent := cmd
+		if i >= 0 {
+			agent = agents[i]
+			args = append(args, harnessPolicy(c, agent)...)
+		}
+		defer serve(c, agent)()
 		args = append(args, "-v", d+"/proxy:/gateway:ro")
 		for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
 			args = append(args, "-e", key+"=http://127.0.0.1:3128")
@@ -239,11 +264,14 @@ export async function apply(ctx) {
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 	defer finishContainer(n)
+	defer finishProgress()
+	progress("Starting the sandbox")
 	pod("start", n)
 	if c.Network == "api" {
 		pod("exec", "-d", "-e", "PATH="+systemPath, n, "/usr/bin/socat", "TCP-LISTEN:3128,bind=127.0.0.1,reuseaddr,fork", "UNIX-CONNECT:/gateway/socket")
 	}
 	if i >= 0 && slices.Contains(c.Imports, agents[i]) {
+		progress("Importing " + agents[i] + " login")
 		login(n, i)
 		saved := discover(c.Root)
 		saved.Imports = slices.DeleteFunc(saved.Imports, func(agent string) bool { return agent == agents[i] })
@@ -262,10 +290,12 @@ fi
 `)
 		check(os.Chmod(profile, 0644))
 		pod("cp", profile, n+":/etc/profile.d/clankbox.sh")
+		finishProgress()
 		serveSSH(c, signals)
 		return
 	}
 	if cmd == "restart" {
+		finishProgress()
 		fmt.Println("Restart verified")
 		return
 	}
@@ -278,26 +308,33 @@ fi
 			}
 		}
 	}
+	var webOutput *browserOutput
 	switch cmd {
 	case "enter":
 		a = []string{"/bin/bash", "--noprofile"}
 	case "run":
 		require(len(a) > 0, "run COMMAND")
 	case "dsh":
+		for _, arg := range a {
+			for _, flag := range []string{"--profile", "--patch", "--from-default-profile", "--host", "--port", "--public-url", "--trusted-host", "--tls-cert", "--tls-key"} {
+				require(arg != flag && !strings.HasPrefix(arg, flag+"="), "managed DSH options")
+			}
+		}
+		var policy []string
+		if dshPolicy {
+			policy = []string{"--patch", "/clankbox-workspace/policy.yml"}
+		}
 		if len(a) > 0 && (a[0] == "--headless" || a[0] == "headless") {
-			a = append([]string{"/tools/dsh/bin/dsh", "headless"}, a[1:]...)
+			headless := append([]string{"/tools/dsh/bin/dsh", "headless"}, policy...)
+			a = append(headless, a[1:]...)
 		} else {
 			if len(a) > 0 && a[0] == "web" {
 				a = a[1:]
 			}
-			for _, arg := range a {
-				for _, flag := range []string{"--host", "--port", "--public-url", "--trusted-host", "--profile", "--patch", "--from-default-profile"} {
-					require(arg != flag && !strings.HasPrefix(arg, flag+"="), "managed DSH web binding")
-				}
-			}
 			port, closeUI := browser(n)
 			defer closeUI()
-			web := []string{"/tools/dsh/bin/dsh", "web"}
+			webOutput = &browserOutput{out: os.Stdout, port: port, open: openBrowser}
+			web := append([]string{"/tools/dsh/bin/dsh", "web"}, policy...)
 			if c.Mode != "hidden" {
 				web = append(web, "--patch", "/clankbox-workspace/workspace.yml")
 			}
@@ -311,11 +348,53 @@ fi
 	if slices.Contains(agents, cmd) {
 		run = append(run, "-e", "PATH="+guestPath)
 	}
-	if t, _ := os.Stdin.Stat(); t.Mode()&os.ModeCharDevice != 0 {
+	if t, _ := os.Stdin.Stat(); webOutput == nil && t.Mode()&os.ModeCharDevice != 0 {
 		run = append(run, "-t")
 	}
 	q := proc(append(append(run, n), a...)...)
 	q.Stdin = os.Stdin
 	q.Stdout = os.Stdout
+	if webOutput != nil {
+		q.Stdout = webOutput
+	}
+	finishProgress()
 	runForeground(q, signals)
+}
+
+// Mount machine-level requirements rather than changing the private agent home.
+// These controls apply to normal CLI and SSH harness launches.
+func harnessPolicy(c Config, agent string) []string {
+	if agent != "codex" && agent != "claude" {
+		return nil
+	}
+	setup := dir(c.Root) + "/managed-" + agent
+	check(os.MkdirAll(setup, 0700))
+	if agent == "codex" {
+		requirements := "allow_remote_control = false\n"
+		if !c.AllowAgentWebTools {
+			requirements += "allowed_web_search_modes = [\"disabled\"]\n"
+		}
+		requirements += "[features]\napps = false\nplugins = false\nremote_plugin = false\n"
+		if !c.AllowAgentWebTools {
+			requirements += "browser_use = false\nbrowser_use_external = false\n"
+		}
+		requirements += "[mcp_servers]\n"
+		write(setup+"/requirements.toml", requirements)
+	} else {
+		settings := map[string]any{
+			"disableClaudeAiConnectors": true,
+			"disableRemoteControl":      true,
+			"disableArtifact":           true,
+			"allowedMcpServers":         []string{},
+		}
+		if !c.AllowAgentWebTools {
+			settings["permissions"] = map[string][]string{"deny": {"WebSearch", "WebFetch"}}
+		}
+		write(setup+"/managed-settings.json", encode(settings))
+	}
+	target := "/etc/codex"
+	if agent == "claude" {
+		target = "/etc/claude-code"
+	}
+	return []string{"-v", setup + ":" + target + ":ro,nosuid,nodev"}
 }

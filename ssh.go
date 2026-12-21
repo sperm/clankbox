@@ -173,8 +173,11 @@ func stopProject(c Config) {
 func startSSH(c Config) {
 	d := sshDir(c)
 	require(exists(d+"/client.conf"), "run clankbox ssh setup first")
+	beginProgress("Starting the SSH sandbox")
+	defer finishProgress()
 	s := connectSSH(id(c.Root), d, true)
 	s.Close()
+	finishProgress()
 	fmt.Println(alias(c), "running")
 }
 

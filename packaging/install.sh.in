@@ -1,10 +1,34 @@
 #!/usr/bin/env bash
-# make dist appends the SHA-256 digest and compressed Linux binary below.
+# make dist supplies the expected digest, asset name and download location.
 set -euo pipefail
 
 die() {
     printf 'clankbox: %s\n' "$*" >&2
     exit 1
+}
+
+confirm_install() {
+    local answer update_command='sudo pacman -Syu'
+    if (( EUID == 0 )); then
+        update_command='pacman -Syu'
+    elif ! command -v sudo >/dev/null && command -v doas >/dev/null; then
+        update_command='doas pacman -Syu'
+    fi
+    printf '\033[2J\033[H'
+    cat <<'BANNER'
+   ____ _             _    ____
+  / ___| | __ _ _ __ | | _| __ )  _____  __
+ | |   | |/ _` | '_ \| |/ /  _ \ / _ \ \/ /
+ | |___| | (_| | | | |   <| |_) | (_) >  <
+  \____|_|\__,_|_| |_|_|\_\____/ \___/_/\_\
+
+BANNER
+    printf 'Updating your system before installation is highly recommended.\n'
+    printf 'Run %s to update Arch Linux.\n\n' "$update_command"
+    printf 'Proceed with ClankBox installation? [y/N] '
+    if ! read -r answer || [[ ${answer,,} != y && ${answer,,} != yes ]]; then
+        die 'Installation cancelled.'
+    fi
 }
 
 check_host() {
@@ -41,6 +65,57 @@ install_dependencies() {
     else
         printf 'All Arch dependencies are installed.\n'
     fi
+    # Pacman installs the executables under /usr/bin. Forget cached lookups.
+    hash -r
+}
+
+add_shell_path() {
+    local target=$1
+    mkdir -p -- "${target%/*}"
+    [[ ! -e $target || -f $target ]] || die "Cannot update PATH in $target."
+    if [[ -f $target ]] && grep -q '^# ClankBox PATH$' "$target"; then
+        return
+    fi
+    cat >>"$target"
+}
+
+configure_user_path() {
+    local login_file shell=${SHELL:-/bin/bash}
+    shell=${shell##*/}
+    local posix_path='
+# ClankBox PATH
+case ":${PATH:-}:" in *":/usr/bin:"*) ;; *) PATH="${PATH:+$PATH:}/usr/bin";; esac
+case ":$PATH:" in *":/usr/local/bin:"*) ;; *) PATH="$PATH:/usr/local/bin";; esac
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH";; esac
+export PATH'
+    case $shell in
+        fish)
+            add_shell_path "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/clankbox-path.fish" <<'FISH'
+
+# ClankBox PATH
+fish_add_path --path --append /usr/bin /usr/local/bin
+fish_add_path --path "$HOME/.local/bin"
+FISH
+            ;;
+        zsh)
+            add_shell_path "${ZDOTDIR:-$HOME}/.zprofile" <<<"$posix_path"
+            add_shell_path "${ZDOTDIR:-$HOME}/.zshrc" <<<"$posix_path"
+            ;;
+        bash|'')
+            login_file="$HOME/.profile"
+            if [[ -f $HOME/.bash_profile ]]; then
+                login_file="$HOME/.bash_profile"
+            elif [[ -f $HOME/.bash_login ]]; then
+                login_file="$HOME/.bash_login"
+            fi
+            add_shell_path "$login_file" <<<"$posix_path"
+            add_shell_path "$HOME/.bashrc" <<<"$posix_path"
+            ;;
+        *)
+            add_shell_path "$HOME/.profile" <<<"$posix_path"
+            ;;
+    esac
+    printf 'Configured PATH for your %s shell.\n' "${shell:-bash}"
 }
 
 install_completion() {
@@ -56,7 +131,8 @@ install_completion() {
 }
 
 install_clankbox() {
-    local digest=$1 bin
+    local digest=$1 asset=$2 base_url=$3 bin caller_path=${PATH:-}
+    local script=${BASH_SOURCE[0]:-} archive=''
     if (( EUID == 0 )); then
         PATH=/usr/bin
         umask 022
@@ -64,7 +140,11 @@ install_clankbox() {
     else
         [[ ${HOME:-} == /* ]] || die 'Set HOME to your home directory.'
         bin="$HOME/.local/bin"
+        case ":${PATH:-}:" in *:/usr/bin:*) ;; *) PATH="${PATH:+$PATH:}/usr/bin";; esac
+        case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="$PATH:/usr/local/bin";; esac
+        export PATH
     fi
+    confirm_install </dev/tty >/dev/tty || die 'An interactive terminal is required to confirm installation.'
     check_host
     mkdir -p -- "$bin"
     # Stage on the destination filesystem so a successful upgrade is one rename.
@@ -72,7 +152,14 @@ install_clankbox() {
     trap 'rm -rf -- "$stage"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    base64 --decode | gzip -dc >"$stage/clankbox" || die 'Incomplete installer. Download it again.'
+    if [[ -n $script ]]; then
+        archive="$(dirname -- "$script")/$asset"
+    fi
+    if [[ ! -f $archive ]]; then
+        archive="$stage/$asset"
+        curl -qfsSL --output "$archive" -- "$base_url/$asset" || die 'Could not download the ClankBox binary.'
+    fi
+    gzip -dc -- "$archive" >"$stage/clankbox" || die 'Cannot unpack the ClankBox binary.'
     (cd "$stage" && printf '%s  clankbox\n' "$digest" | sha256sum --check --status) ||
         die 'Binary checksum mismatch. Download the installer again.'
     chmod 755 "$stage/clankbox"
@@ -91,12 +178,22 @@ install_clankbox() {
     printf 'Installed %s\n' "$bin/clankbox"
     if (( EUID == 0 )); then
         printf 'Run %s/clankbox doctor as your normal user to check rootless Podman.\n' "$bin"
-    elif [[ :$PATH: != *":$bin:"* ]]; then
-        printf '%s\n' 'Add this to your shell startup file and run it now (Bash or Zsh):' \
-            '  export PATH="$HOME/.local/bin:$PATH"' \
-            'For fish, run: fish_add_path ~/.local/bin'
-    elif [[ $(command -v clankbox) != "$bin/clankbox" ]]; then
-        printf 'Another clankbox takes priority in PATH. Use %s/clankbox directly.\n' "$bin"
+    else
+        configure_user_path
+        case ":$PATH:" in *":$bin:"*) ;; *) PATH="$bin:$PATH";; esac
+        export PATH
+        hash -r
+        if [[ :$caller_path: != *":$bin:"* || :$caller_path: != *:/usr/bin:* || :$caller_path: != *:/usr/local/bin:* ]]; then
+            printf 'Activate PATH in this terminal now (curl | bash runs in a child shell):\n'
+            if [[ ${SHELL:-} == */fish || ${SHELL:-} == fish ]]; then
+                printf '%s\n' '  fish_add_path --path --append /usr/bin /usr/local/bin' '  fish_add_path --path ~/.local/bin'
+            else
+                printf '%s\n' '  export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:$PATH"; hash -r'
+            fi
+        fi
+        if [[ $(command -v clankbox) != "$bin/clankbox" ]]; then
+            printf 'Another clankbox takes priority in PATH. Use %s/clankbox directly.\n' "$bin"
+        fi
     fi
     printf 'Open a project directory and run clankbox to get started.\n'
 }
