@@ -67,7 +67,7 @@ func dispatch(a []string) {
 		fmt.Println("clankbox [--readonly] [--offline|--api-only] COMMAND [args...]\n" + commands + "\n\n  dsh [web|--headless TASK]  Run DSH in its private guest\n  completion SHELL    Print completions for fish, bash or zsh\n  stop                Stop this sandbox and pause SSH auto-start\n  ssh start           Resume SSH and start this sandbox\n  list [--delete]     List all sandboxes or pick one to delete\n  delete [ID|--all]   Delete the current sandbox, one by ID, or all after confirmation")
 		return
 	case "version":
-		fmt.Println("0.1.0-dev")
+		fmt.Println("0.1.0")
 		return
 	case "doctor":
 		checkInstallation()

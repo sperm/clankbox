@@ -1,5 +1,5 @@
 pkgname=clankbox
-pkgver=0.1.0.dev
+pkgver=0.1.0
 pkgrel=1
 pkgdesc='Project sandboxes for coding agents'
 arch=('x86_64')

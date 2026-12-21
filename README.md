@@ -15,8 +15,7 @@ bash -o pipefail -c 'curl -fsSL https://github.com/sperm/clankbox/releases/lates
   export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:$PATH"
 ```
 
-The installer recommends updating Arch and asks before installing. If GitHub
-returns a 404, use the source build under [Installation options](#installation-options).
+The installer recommends updating Arch and asks before installing.
 
 Check rootless Podman, then start Codex in a disposable project. On the first
 launch, review the project's permissions and choose **Save permissions**.
