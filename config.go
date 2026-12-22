@@ -15,11 +15,6 @@ import (
 var home, _ = os.UserHomeDir()
 var base = p.Join(home, ".local/share/clankbox/projects")
 var cwd, _ = os.Getwd()
-var agents = []string{"claude", "codex", "dsh"}
-var creds = []string{".claude/.credentials.json", ".codex/auth.json", ".dsh/.credentials.yaml"}
-var inheritable = []string{".codex/AGENTS.md", ".claude/CLAUDE.md", ".agents/skills", ".claude/skills", ".codex/skills"}
-var skillDirs = inheritable[2:]
-var packages = []string{"@anthropic-ai/claude-code@2.1.347", "@openai/codex@0.179.0", "@deepseek-ai/dsh@0.3.0-rc.4"}
 
 type Rule struct{ Path, Mode string }
 type Config struct {
@@ -40,9 +35,6 @@ func require(ok bool, s string) {
 	if !ok {
 		panic(s)
 	}
-}
-func instructionFile(rel string) bool {
-	return rel == ".codex/AGENTS.md" || rel == ".claude/CLAUDE.md"
 }
 func detectedInheritance(rel string) bool {
 	path := p.Join(home, rel)
@@ -115,7 +107,10 @@ func parseConfig(b []byte) Config {
 			panic("invalid config")
 		}
 	}
-	c.Imports = slices.DeleteFunc(c.Imports, func(s string) bool { return s == "dsh" })
+	c.Imports = slices.DeleteFunc(c.Imports, func(s string) bool {
+		h, ok := harness(s)
+		return ok && !h.Import || slices.Contains(retiredHarnesses, s)
+	})
 	if !skillsConfigured {
 		c.InheritHostSkills = true
 		for _, rel := range skillDirs {
@@ -220,7 +215,7 @@ func (c Config) mounts() []string {
 		require(valid(s), "invalid hostname")
 	}
 	for _, s := range c.Imports {
-		require(s != "dsh" && slices.Contains(agents, s), "unsupported login")
+		require(slices.Contains(importable, s), "unsupported login")
 	}
 	var args []string
 	bind := func(src, dst, m string) { args = append(args, "-v", src+":"+dst+":"+m+",nosuid,nodev") }

@@ -195,15 +195,15 @@ func boolSetting(name string, current *bool) row {
 
 func settings(c *Config) []row {
 	rows := []row{setting("Network", &c.Network, networks), setting("Project access", &c.Mode, modes)}
-	for i, agent := range agents {
-		if agent == "dsh" {
-			rows = append(rows, row{label: "DSH login", value: "Sign in via web", disabled: true})
+	for _, h := range harnesses {
+		if !h.Import {
+			rows = append(rows, row{label: h.Title + " login", value: h.LoginHint, disabled: true})
 			continue
 		}
-		rows = append(rows, toggle("Import "+agent+" login", agent, p.Join(home, creds[i]), &c.Imports))
+		rows = append(rows, toggle("Import "+h.Name+" login", h.Name, p.Join(home, h.Credentials), &c.Imports))
 	}
 	rows = append(rows,
-		inheritanceSetting("Inherit host agents.md", inheritable[:2], []string{"Codex", "Claude"}, &c.Inherit),
+		inheritanceSetting("Inherit host agents.md", instructionFiles, instructionTitles, &c.Inherit),
 		boolSetting("Inherit host skills", &c.InheritHostSkills),
 		boolSetting("Allow agent web tools (API only)", &c.AllowAgentWebTools),
 	)

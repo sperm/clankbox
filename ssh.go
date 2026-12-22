@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	p "path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,16 +21,16 @@ import (
 )
 
 func sshAgent(c Config) string {
-	if optional(sshDir(c)+"/agent") == "claude" {
-		return "claude"
+	if agent := optional(sshDir(c) + "/agent"); slices.Contains(sshAgents, agent) {
+		return agent
 	}
-	return "codex"
+	return defaultSSHAgent
 }
 func alias(c Config) string {
 	slug := regexp.MustCompile("[^a-z0-9-]+").ReplaceAllString(strings.ToLower(p.Base(c.Root)), "-")
 	a := "clankbox-" + slug[:min(len(slug), 32)] + "-" + id(c.Root)[3:15]
-	if sshAgent(c) == "claude" {
-		a += "-claude"
+	if agent := sshAgent(c); agent != defaultSSHAgent {
+		a += "-" + agent
 	}
 	return a
 }

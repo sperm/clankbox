@@ -38,8 +38,6 @@ func rootCommand() *cobra.Command {
 	}
 }
 
-const commands = "ssh claude codex dsh enter run config init info list stop restart reset delete update doctor version completion"
-
 func dispatch(a []string) {
 	var flags []string
 	for len(a) > 0 && slices.Contains(restrictions, a[0]) {
@@ -64,10 +62,10 @@ func dispatch(a []string) {
 		internalSSH(cmd, a[0])
 		return
 	case "help", "--help", "-h":
-		fmt.Println("clankbox [--readonly] [--offline|--api-only] COMMAND [args...]\n" + commands + "\n\n  dsh [web|--headless TASK]  Run DSH in its private guest\n  completion SHELL    Print completions for fish, bash or zsh\n  stop                Stop this sandbox and pause SSH auto-start\n  ssh start           Resume SSH and start this sandbox\n  list [--delete]     List all sandboxes or pick one to delete\n  delete [ID|--all]   Delete the current sandbox, one by ID, or all after confirmation")
+		fmt.Println("clankbox [--readonly] [--offline|--api-only] COMMAND [args...]\n" + commands + "\n" + harnessHelp() + "\n  completion SHELL    Print completions for fish, bash or zsh\n  stop                Stop this sandbox and pause SSH auto-start\n  ssh start           Resume SSH and start this sandbox\n  list [--delete]     List all sandboxes or pick one to delete\n  delete [ID|--all]   Delete the current sandbox, one by ID, or all after confirmation")
 		return
 	case "version":
-		fmt.Println("0.1.0")
+		fmt.Println("0.2.0")
 		return
 	case "doctor":
 		checkInstallation()
@@ -94,7 +92,7 @@ func dispatch(a []string) {
 	cwd = mustPath(cwd)
 	c := discover(cwd)
 	if cmd == "" {
-		cmd = choose("Manage "+clean(c.Root), []string{"claude", "codex", "dsh", "enter", "config", "info", "all sandboxes", "stop", "restart", "update", "reset", "delete", "ssh"})
+		cmd = choose("Manage "+clean(c.Root), append(slices.Clone(agents), "enter", "config", "info", "all sandboxes", "stop", "restart", "update", "reset", "delete", "ssh"))
 		if cmd == "ssh" {
 			a = []string{choose("SSH", sshActions)}
 		}
@@ -103,6 +101,7 @@ func dispatch(a []string) {
 		listSandboxes(true)
 		return
 	}
+	require(cmd != "dsh", "DSH was replaced by OpenCode; run clankbox opencode (clankbox reset removes old DSH data)")
 	require(slices.Contains(strings.Fields(commands), cmd), "unknown command, see --help")
 	if cmd == "init" {
 		require(!exists(file(cwd)), "already configured")
@@ -130,7 +129,7 @@ func dispatch(a []string) {
 		return
 	}
 	if cmd == "ssh" {
-		require(len(flags) == 0 && len(a) >= 1 && slices.Contains(sshActions, a[0]) && (len(a) == 1 || len(a) == 2 && a[0] == "setup" && slices.Contains([]string{"claude", "codex"}, a[1])), "ssh setup [codex|claude] | start | status | remove")
+		require(len(flags) == 0 && len(a) >= 1 && slices.Contains(sshActions, a[0]) && (len(a) == 1 || len(a) == 2 && a[0] == "setup" && slices.Contains(sshAgents, a[1])), usage("ssh setup", sshAgents)+" | start | status | remove")
 		if a[0] == "start" {
 			require(configured, "project not configured")
 			startSSH(c)
@@ -162,7 +161,7 @@ func dispatch(a []string) {
 		require(id(c.Root) == name && exists(file(c.Root)), "configuration changed")
 	}
 	if !configured {
-		require(slices.Contains(strings.Fields("claude codex dsh enter run init config ssh"), cmd), "project not configured")
+		require(slices.Contains(append(slices.Clone(agents), "enter", "run", "init", "config", "ssh"), cmd), "project not configured")
 	}
 	if !configured && cmd == "ssh" {
 		require(a[0] == "setup", "project not configured")

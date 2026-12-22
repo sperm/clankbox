@@ -13,8 +13,7 @@ var shells = []string{"fish", "bash", "zsh"}
 var sshActions = []string{"status", "setup", "start", "remove"}
 
 var descriptions = map[string]string{
-	"ssh": "Manage desktop SSH access", "claude": "Run Claude Code", "codex": "Run Codex",
-	"dsh": "Run DeepSeek in its private guest", "enter": "Open a sandbox shell", "run": "Run a command in the sandbox",
+	"ssh": "Manage desktop SSH access", "enter": "Open a sandbox shell", "run": "Run a command in the sandbox",
 	"config": "Edit project permissions", "init": "Create a project here", "info": "Show project permissions",
 	"list": "List sandboxes", "stop": "Stop the sandbox and pause SSH", "restart": "Restart and check the sandbox",
 	"reset": "Erase guest data and retain project settings", "delete": "Delete a sandbox",
@@ -25,6 +24,12 @@ var descriptions = map[string]string{
 	"--all": "Review deletion of all sandboxes", "setup": "Register this project for SSH",
 	"start": "Resume SSH and start the sandbox", "status": "Show SSH alias and status", "remove": "Unregister SSH access",
 	"web": "Open the web interface", "headless": "Run without the browser", "--headless": "Run without the browser",
+}
+
+func init() {
+	for _, h := range harnesses {
+		descriptions[h.Name] = h.Help
+	}
 }
 
 func completionScript(root *cobra.Command, args []string) {
@@ -57,7 +62,7 @@ func complete(_ *cobra.Command, args []string, prefix string) ([]cobra.Completio
 	switch len(rest) {
 	case 0:
 		for _, cmd := range strings.Fields(commands) {
-			if len(flags) == 0 || slices.Contains([]string{"claude", "codex", "dsh", "enter", "run"}, cmd) {
+			if len(flags) == 0 || slices.Contains(append(slices.Clone(agents), "enter", "run"), cmd) {
 				add(cmd, descriptions[cmd])
 			}
 		}
@@ -69,7 +74,7 @@ func complete(_ *cobra.Command, args []string, prefix string) ([]cobra.Completio
 		}
 	case 2:
 		if rest[0] == "ssh" && rest[1] == "setup" {
-			choices = []string{"codex", "claude"}
+			choices = sshAgents
 		}
 	case 1:
 		switch rest[0] {
@@ -81,8 +86,6 @@ func complete(_ *cobra.Command, args []string, prefix string) ([]cobra.Completio
 			for _, agent := range agents {
 				add(agent, "Update "+agent)
 			}
-		case "dsh":
-			choices = []string{"web", "headless", "--headless"}
 		case "list":
 			choices = []string{"--delete"}
 		case "delete":
@@ -90,6 +93,11 @@ func complete(_ *cobra.Command, args []string, prefix string) ([]cobra.Completio
 			for _, c := range registered() {
 				add(id(c.Root), clean(c.Root))
 			}
+		}
+	}
+	if len(rest) == 1 {
+		if h, ok := harness(rest[0]); ok {
+			choices = h.Args
 		}
 	}
 	for _, word := range choices {

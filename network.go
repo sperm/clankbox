@@ -10,22 +10,15 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
 
-var providers = map[string][]string{
-	"claude": {"api.anthropic.com", "claude.ai", "claude.com", "platform.claude.com", "console.anthropic.com", "sso.claude.com"},
-	"codex":  {"api.openai.com", "chatgpt.com", "auth.openai.com", "auth0.openai.com", "files.oaiusercontent.com", "uploads.openai.com"},
-	"dsh":    {"api.deepseek.com"},
-}
 var domain = regexp.MustCompile("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$")
 
 func valid(s string) bool { return len(s) <= 253 && domain.MatchString(s) }
@@ -207,27 +200,11 @@ func browser(name string) (string, func()) {
 	return port, func() { cancel(); l.Close(); workers.Wait() }
 }
 
-// Only hand off DSH's native login URL for this session's loopback listener.
-func loginURL(line, port string) string {
-	raw, ok := strings.CutPrefix(strings.TrimSpace(line), "dsh web: ")
-	if !ok {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" || u.Host != "127.0.0.1:"+port || u.User != nil || u.Path != "/" || u.Fragment != "" {
-		return ""
-	}
-	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil || len(query) != 1 || len(query["token"]) != 1 || query.Get("token") == "" {
-		return ""
-	}
-	return raw
-}
-
 type browserOutput struct {
 	out          io.Writer
 	port         string
 	open         func(string)
+	match        func(line, port string) string
 	line         []byte
 	skip, opened bool
 }
@@ -240,7 +217,7 @@ func (b *browserOutput) Write(data []byte) (int, error) {
 		}
 		if ch == '\n' {
 			if !b.skip {
-				if url := loginURL(string(b.line), b.port); url != "" {
+				if url := b.match(string(b.line), b.port); url != "" {
 					b.opened = true
 					b.open(url)
 				}
@@ -258,7 +235,7 @@ func (b *browserOutput) Write(data []byte) (int, error) {
 func openBrowser(url string) {
 	q := exec.Command("xdg-open", url)
 	if err := q.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "Could not open the browser automatically. Use the DSH login URL above.")
+		fmt.Fprintln(os.Stderr, "Could not open the browser automatically. Use the URL above.")
 		return
 	}
 	go func() { _ = q.Wait() }()
